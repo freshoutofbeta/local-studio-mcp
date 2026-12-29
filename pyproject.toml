@@ -1,0 +1,53 @@
+[build-system]
+requires = ["hatchling>=1.18"]
+build-backend = "hatchling.build"
+
+[project]
+name = "local-studio-mcp"
+version = "0.1.0"
+description = "Zero-subscription local Media Studio MCP server: procedural ambience, Kokoro TTS, media slicing, sleep-story and PR-demo renders - all on your own machine."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Fresh Out of Beta" }]
+keywords = ["mcp", "model-context-protocol", "claude", "audio", "tts", "kokoro", "ffmpeg", "ambient", "media-studio"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Multimedia :: Sound/Audio",
+  "Topic :: Multimedia :: Video",
+]
+dependencies = [
+  # FastMCP lives at mcp.server.fastmcp in the 1.x SDK; mcp 2.x renamed it (MCPServer).
+  "mcp>=1.2.0,<2",
+  "numpy>=1.24",
+  "scipy>=1.10",
+]
+
+[project.urls]
+Homepage = "https://github.com/freshoutofbeta/local-studio-mcp"
+Repository = "https://github.com/freshoutofbeta/local-studio-mcp"
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0", "pytest-asyncio>=0.23"]
+
+[project.scripts]
+local-studio-mcp = "local_studio_mcp.server:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/local_studio_mcp"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src/local_studio_mcp", "tests", "README.md", "LICENSE", "pyproject.toml"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+markers = ["kokoro: loads the real Kokoro model (skipped when it is not installed)"]
+addopts = "-ra"
