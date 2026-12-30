@@ -19,8 +19,8 @@ from .conftest import requires_ffmpeg
 pytestmark = requires_ffmpeg
 
 EXPECTED_TOOLS = {"studio_status", "generate_ambient", "synthesize_tts", "slice_media", "render_sleep_story",
-                  "render_pr_demo"}
-EXPECTED_PROMPTS = {"studio-status", "ambient", "tts", "slice", "sleep-story", "demo"}
+                  "render_pr_demo", "transcribe_media"}
+EXPECTED_PROMPTS = {"studio-status", "ambient", "tts", "slice", "sleep-story", "demo", "transcribe"}
 
 
 @asynccontextmanager

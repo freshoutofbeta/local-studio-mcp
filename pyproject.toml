@@ -43,11 +43,14 @@ local-studio-mcp = "local_studio_mcp.server:main"
 packages = ["src/local_studio_mcp"]
 
 [tool.hatch.build.targets.sdist]
-include = ["src/local_studio_mcp", "tests", "README.md", "LICENSE", "pyproject.toml"]
+include = ["src/local_studio_mcp", "tests", "contrib", "README.md", "LICENSE", "pyproject.toml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
-markers = ["kokoro: loads the real Kokoro model (skipped when it is not installed)"]
+markers = [
+  "kokoro: loads the real Kokoro model (skipped when it is not installed)",
+  "tinyasr: runs the real TinyASR backend (skipped when it is not configured)",
+]
 addopts = "-ra"

@@ -236,9 +236,9 @@ def test_studio_status_structure(cfg):
     r = server.studio_status_impl(cfg)
     assert r["ok"] and r["server"]["name"] == "local-studio-mcp" and r["server"]["version"] == "0.1.0"
     assert set(r["backends"]) == {"ffmpeg", "ffprobe", "ambient_synth", "kokoro_tts", "gemini_slice",
-                                  "sleep_story_studio", "pr_demo_studio"}
+                                  "sleep_story_studio", "pr_demo_studio", "tinyasr"}
     assert set(r["ready_tools"]) == set(server.TOOL_NAMES)
-    assert r["tools"] == server.TOOL_NAMES and len(r["prompts"]) == 6
+    assert r["tools"] == server.TOOL_NAMES and len(r["prompts"]) == 7
     assert set(r["ambient"]["presets"]) >= {"rain_carriage", "midnight_train"}
     assert r["config"]["output_dir_writable"] is True
     assert r["backends"]["ambient_synth"]["available"] is True
@@ -247,9 +247,10 @@ def test_studio_status_structure(cfg):
 
 def test_studio_status_with_everything_disabled(tmp_path):
     cfg = _cfg_with(tmp_path, SLEEP_STORY_STUDIO_DIR="", PR_DEMO_STUDIO_DIR="", GEMINI_SLICE_PATH="",
-                    KOKORO_PYTHON="")
+                    KOKORO_PYTHON="", LOCAL_STUDIO_TINYASR_BIN="")
     r = server.studio_status_impl(cfg)
     assert r["ok"]
+    assert r["ready_tools"]["transcribe_media"] is False and r["backends"]["tinyasr"]["available"] is False
     assert r["ready_tools"]["render_sleep_story"] is False and r["ready_tools"]["render_pr_demo"] is False
     assert r["ready_tools"]["synthesize_tts"] is False
     assert r["backends"]["gemini_slice"]["available"] is False

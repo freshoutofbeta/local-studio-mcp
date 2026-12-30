@@ -1,4 +1,4 @@
-"""Local Studio MCP server: 6 tools + 6 slash-command prompts over stdio.
+"""Local Studio MCP server: 7 tools + 7 slash-command prompts over stdio.
 
 Nothing here writes to stdout (stdout *is* the MCP transport); subprocess output is always
 captured. Every tool returns a JSON-serialisable dict and converts failures into
@@ -34,6 +34,8 @@ from .sleep_story import render_sleep_story as _render_sleep_story
 from .slicer import gemini_slice_available
 from .slicer import slice_media as _slice_media
 from .tts import DEFAULT_VOICE, KNOWN_VOICES, kokoro_backend
+from .transcribe import DEFAULT_FORMATS, FORMATS, tinyasr_backend
+from .transcribe import transcribe_media as _transcribe_media
 from .tts import synthesize_tts as _synthesize_tts
 
 log = logging.getLogger("local_studio_mcp")
@@ -41,7 +43,8 @@ log = logging.getLogger("local_studio_mcp")
 INSTRUCTIONS = (
     "Local Studio MCP is a zero-subscription media studio that runs entirely on this machine. "
     "Use studio_status first to see which backends are ready. generate_ambient and slice_media "
-    "work everywhere (numpy/scipy + FFmpeg). synthesize_tts needs local Kokoro. render_sleep_story "
+    "work everywhere (numpy/scipy + FFmpeg). synthesize_tts needs local Kokoro; transcribe_media needs "
+    "local TinyASR (optional). render_sleep_story "
     "and render_pr_demo default to dry_run=true: show the plan to the user before rendering. "
     "All outputs land in LOCAL_STUDIO_OUTPUT_DIR; every result includes ffprobe verification."
 )
@@ -49,8 +52,8 @@ INSTRUCTIONS = (
 mcp = FastMCP("local-studio-mcp", instructions=INSTRUCTIONS)
 
 TOOL_NAMES = ["studio_status", "generate_ambient", "synthesize_tts", "slice_media", "render_sleep_story",
-              "render_pr_demo"]
-PROMPT_NAMES = ["studio-status", "ambient", "tts", "slice", "sleep-story", "demo"]
+              "render_pr_demo", "transcribe_media"]
+PROMPT_NAMES = ["studio-status", "ambient", "tts", "slice", "sleep-story", "demo", "transcribe"]
 
 
 def _config() -> StudioConfig:
@@ -106,6 +109,7 @@ def studio_status_impl(cfg: StudioConfig) -> dict:
     if not sleep.get("available"):
         sleep_summary["reason"] = sleep.get("reason") or sleep.get("error")
     pr_ok = bool(cfg.pr_demo_dir and cfg.pr_demo_dir.is_dir())
+    asr = tinyasr_backend(cfg)
     backends = {
         "ffmpeg": {"available": bool(shutil.which("ffmpeg")), "path": shutil.which("ffmpeg"),
                    "version": _ffmpeg_version()},
@@ -120,6 +124,7 @@ def studio_status_impl(cfg: StudioConfig) -> dict:
         "sleep_story_studio": sleep_summary,
         "pr_demo_studio": {"available": pr_ok, "studio_dir": str(cfg.pr_demo_dir or ""),
                            "example_spec": example_spec(cfg)},
+        "tinyasr": asr,
     }
     return {
         "ok": True,
@@ -135,6 +140,7 @@ def studio_status_impl(cfg: StudioConfig) -> dict:
             "slice_media": backends["ffmpeg"]["available"],
             "render_sleep_story": sleep_summary["available"],
             "render_pr_demo": pr_ok,
+            "transcribe_media": asr["available"] and backends["ffmpeg"]["available"],
         },
         "ambient": describe_ambient(),
         "voices": KNOWN_VOICES,
@@ -148,7 +154,7 @@ def studio_status_impl(cfg: StudioConfig) -> dict:
 @mcp.tool()
 async def studio_status() -> dict:
     """Report server version, configuration, and which local backends are ready (FFmpeg, built-in
-    ambient synth, Kokoro TTS, gemini_slice.py, Sleep Story Studio, PR Demo Studio), plus all
+    ambient synth, Kokoro TTS, gemini_slice.py, Sleep Story Studio, PR Demo Studio, TinyASR), plus all
     ambient presets/layers and TTS voices. Call this first."""
     return await _run("studio_status", studio_status_impl)
 
@@ -280,12 +286,34 @@ async def render_pr_demo(
                       voice=voice, mode=mode, no_tts=no_tts, dry_run=dry_run, output_name=output_name)
 
 
+@mcp.tool()
+async def transcribe_media(
+    input_path: str,
+    language: str | None = None,
+    formats: list[str] | None = None,
+    output_name: str | None = None,
+    paragraphs: bool = True,
+    threads: int | None = None,
+) -> dict:
+    """Transcribe speech in an audio or video file locally with TinyASR (optional backend; audio is
+    extracted with FFmpeg).
+
+    language: a code such as en, es, ru, or "auto"/omitted to detect it with tinylid.
+    formats: any of txt, srt, vtt, md (paragraph Markdown via tinypar), json (word timestamps);
+      default txt, srt, vtt, md. output_name: base name inside LOCAL_STUDIO_OUTPUT_DIR.
+    paragraphs: insert tinypar paragraph breaks. threads: CPU threads (default
+      LOCAL_STUDIO_TINYASR_THREADS or 4). Returns output paths, detected language, text, segment
+      (subtitle cue) count and timing. If TinyASR is missing, returns setup steps."""
+    return await _run("transcribe_media", _transcribe_media, input_path=input_path, language=language,
+                      formats=formats, output_name=output_name, paragraphs=paragraphs, threads=threads)
+
+
 # =========================================================================== prompts (slash commands)
 @mcp.prompt(name="studio-status", description="Check which local media backends are ready")
 def prompt_studio_status() -> str:
     return ("Call the `studio_status` tool of local-studio-mcp. Then give me a compact readiness table: "
             "one row per backend (FFmpeg, ambient synth, Kokoro TTS, gemini_slice, Sleep Story Studio, "
-            "PR Demo Studio) with ready/not ready and the one-line fix for anything missing. Finish with "
+            "PR Demo Studio, TinyASR) with ready/not ready and the one-line fix for anything missing. Finish with "
             "the output directory and the ambient presets I can use.")
 
 
@@ -342,6 +370,21 @@ def prompt_demo(spec: str = "", diff: str = "", git_range: str = "", repo_dir: s
             + (f", {opts}" if opts else "") + ". Show me the storyboard as a numbered scene list "
             "(kind, title, narration), the estimated duration and the exact CLI command. Ask me before "
             "rendering for real with dry_run=false.")
+
+
+@mcp.prompt(name="transcribe", description="Transcribe audio or video locally to text, SRT and VTT")
+def prompt_transcribe(input_path: str, language: str = "auto", formats: str = ",".join(DEFAULT_FORMATS),
+                      output_name: str = "") -> str:
+    fmt_list = [s.strip() for s in formats.split(",") if s.strip()]
+    args = {"input_path": input_path, "language": language or "auto", "formats": fmt_list}
+    if output_name:
+        args["output_name"] = output_name
+    return (f"Use local-studio-mcp's `transcribe_media` tool with {args}. "
+            f"Formats available: {', '.join(FORMATS)} (md = paragraphs via tinypar). "
+            "Report the detected language (and its probability when it was auto-detected), the output paths, "
+            "the segment count, the audio duration and the transcription time / real-time factor, then show "
+            "the first few lines of the transcript. If TinyASR is not installed, show the setup steps from the "
+            "result.")
 
 
 def main() -> None:

@@ -17,6 +17,7 @@ from typing import Mapping
 # variables, or (for gemini_slice.py) by standard PATH discovery. With nothing configured the server
 # still works (built-in ambience + FFmpeg slicing).
 GEMINI_SLICE_EXECUTABLE = "gemini_slice.py"  # looked up on PATH when GEMINI_SLICE_PATH is unset
+TINYASR_EXECUTABLE = "tinyasr-cli"  # looked up on PATH when LOCAL_STUDIO_TINYASR_BIN is unset
 DEFAULT_MAX_DURATION_SEC = 600.0
 
 _DISABLED = {"", "none", "off", "0", "false", "disabled"}
@@ -56,6 +57,17 @@ def _discover_gemini_slice(env: Mapping[str, str]) -> Path | None:
     return Path(found) if found else None
 
 
+def _discover_tinyasr(env: Mapping[str, str]) -> Path | None:
+    """LOCAL_STUDIO_TINYASR_BIN if set, else ``tinyasr-cli`` found on PATH (disabled by ``off``/``none``)."""
+    val = _env_value(env, "LOCAL_STUDIO_TINYASR_BIN")
+    if val == "":
+        return None
+    if val is not None:
+        return Path(val).expanduser()
+    found = shutil.which(TINYASR_EXECUTABLE, path=env.get("PATH"))
+    return Path(found) if found else None
+
+
 def _module_importable(name: str) -> bool:
     try:
         return importlib.util.find_spec(name) is not None
@@ -78,6 +90,9 @@ class StudioConfig:
     gemini_slice_path: Path | None = None
     gemini_slice_python: str = sys.executable
     kokoro_python: str | None = None
+    tinyasr_bin: Path | None = None
+    tinyasr_models_dir: Path | None = None
+    tinyasr_threads: int | None = None
     max_duration_sec: float = DEFAULT_MAX_DURATION_SEC
 
     @classmethod
@@ -104,6 +119,16 @@ class StudioConfig:
             if not math.isfinite(max_sec) or max_sec < 1.0:
                 raise StudioInputError("LOCAL_STUDIO_MAX_DURATION_SEC must be a finite number >= 1")
 
+        raw_threads = (env.get("LOCAL_STUDIO_TINYASR_THREADS") or "").strip()
+        tinyasr_threads = None
+        if raw_threads:
+            try:
+                tinyasr_threads = int(raw_threads)
+            except ValueError as exc:
+                raise StudioInputError(f"LOCAL_STUDIO_TINYASR_THREADS must be an integer, got {raw_threads!r}") from exc
+            if not 1 <= tinyasr_threads <= 256:
+                raise StudioInputError("LOCAL_STUDIO_TINYASR_THREADS must be between 1 and 256")
+
         return cls(
             output_dir=output_dir.resolve(),
             sleep_story_dir=_env_path(env, "SLEEP_STORY_STUDIO_DIR"),
@@ -111,6 +136,9 @@ class StudioConfig:
             gemini_slice_path=_discover_gemini_slice(env),
             gemini_slice_python=gs_py,
             kokoro_python=kokoro_python,
+            tinyasr_bin=_discover_tinyasr(env),
+            tinyasr_models_dir=_env_path(env, "LOCAL_STUDIO_TINYASR_MODELS_DIR"),
+            tinyasr_threads=tinyasr_threads,
             max_duration_sec=max_sec,
         )
 
